@@ -1,0 +1,12 @@
+.git
+.env
+node_modules
+dist
+cache
+hdd
+*.log
+.DS_Store
+__pycache__
+*.pyc
+public/api/catalog
+public/assets/cloud13/

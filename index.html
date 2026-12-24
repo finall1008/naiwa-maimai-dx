@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#090d1a" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐸</text></svg>" />
+    <title>奶蛙打舞萌 DX — 3D 物理仿真</title>
+  </head>
+  <body>
+    <div id="loading-overlay">正在加载奶蛙 3D 物理骨架与音游渲染器...</div>
+    <div id="viewport"></div>
+
+    <div class="topbar">
+      <div class="song-card">
+        <div class="song-title">
+          <span id="song-title-text">Naiwa Warmup Demo</span>
+          <span id="song-diff-pill" class="diff-pill mas">MASTER 12.0</span>
+          <span id="choreo-mode-pill" class="choreo-pill auto" title="当前由自动编舞引擎规划">自动编舞</span>
+        </div>
+        <div class="ach-row">
+          <span id="score-ach">0.0000%</span>
+          <span id="score-rank" class="badge cyan">READY</span>
+        </div>
+        <div class="score-meta">
+          <span>连击: <strong id="score-combo">0 / 2222</strong></span>
+          <span>DX: <strong id="score-dx">0 / 6666</strong></span>
+        </div>
+        <div id="score-counts" class="counts-row"></div>
+        <div class="tech-live-row">
+          <span class="tech-pill left"><i class="hand-badge l">L</i><span id="tech-left">待机归位</span></span>
+          <span class="tech-pill right"><i class="hand-badge r">R</i><span id="tech-right">待机归位</span></span>
+        </div>
+      </div>
+
+      <button id="btn-toggle-hud">收起面板</button>
+    </div>
+
+    <div id="side-panel" data-active-tab="library">
+      <div class="side-tabs" role="tablist" aria-label="控制面板分类">
+        <button type="button" class="side-tab active" data-panel-tab="library" role="tab">曲库 / 导入</button>
+        <button type="button" class="side-tab" data-panel-tab="options" role="tab">游戏选项</button>
+        <button type="button" class="side-tab" data-panel-tab="view" role="tab">观战 / 演示</button>
+        <button type="button" class="side-tab" data-panel-tab="debug" role="tab">调试 / 诊断</button>
+      </div>
+
+      <div class="panel-box" data-panel-group="options">
+        <h3>游戏选项 <span class="panel-sub">自动保存</span></h3>
+        <div class="speed-control">
+          <div class="speed-head">
+            <span class="speed-label">TAP SPEED</span>
+            <span id="tap-speed-value" class="speed-value">7.50</span>
+          </div>
+          <div class="speed-row">
+            <input id="tap-speed-range" type="range" min="1" max="10" step="0.25" value="7.5" aria-label="TAP SPEED" />
+            <button type="button" id="btn-tap-speed-sonic" class="sonic-chip" title="原版 SONIC 速度">SONIC</button>
+          </div>
+          <div class="speed-scale"><span>1.00</span><span>10.00 · 0.25 步进</span></div>
+        </div>
+        <div class="speed-control">
+          <div class="speed-head">
+            <span class="speed-label">TOUCH SPEED</span>
+            <span id="touch-speed-value" class="speed-value">7.50</span>
+          </div>
+          <div class="speed-row">
+            <input id="touch-speed-range" type="range" min="1" max="10" step="0.25" value="7.5" aria-label="TOUCH SPEED" />
+            <button type="button" id="btn-touch-speed-sonic" class="sonic-chip" title="原版 SONIC 速度">SONIC</button>
+          </div>
+          <div class="speed-scale"><span>1.00</span><span>10.00 · 0.25 步进</span></div>
+        </div>
+        <div class="hint-note">
+          与原版一致：TAP SPEED 控制 Tap / Hold / Star / Slide / Break 的飞入速度，TOUCH SPEED 控制 Touch / TouchHold；速度只影响视觉，不影响判定与音频。
+        </div>
+        <div class="option-divider"></div>
+        <div class="model-picker">
+          <div class="speed-head">
+            <span class="speed-label">角色模型</span>
+            <span id="character-model-label" class="model-current">奶蛙</span>
+          </div>
+          <div class="btn-grid">
+            <button type="button" class="chip active" data-character-model="naiwa">奶蛙（原模型）</button>
+            <button type="button" class="chip" data-character-model="stick">火柴人（简易）</button>
+          </div>
+        </div>
+        <div class="option-divider"></div>
+        <div class="chk-list">
+          <label><input type="checkbox" id="chk-inner-only" /> 纯内屏模式（只打内屏，判定会掉分的位置自动补外键）</label>
+          <label><input type="checkbox" id="chk-sfx" checked /> 开启真实判定打击音效</label>
+          <label><input type="checkbox" id="chk-celebration" checked /> FC/AP 收尾庆祝：转身背对机台捧腹大笑（仅自动编舞）</label>
+        </div>
+        <div class="hint-note">
+          纯内屏模式只改变自动编舞：先尝试全部走内屏 A 区，逐音验证后仅在纯内屏会掉分的位置保留外键；指定手法 choreography.json 不受影响。
+        </div>
+        <button type="button" id="btn-reset-note-speed" class="chip option-reset-btn">恢复默认速度 7.50 / 7.50</button>
+      </div>
+
+      <div class="library-source-tabs" data-panel-group="library" role="tablist" aria-label="谱面来源">
+        <button type="button" class="lib-source-tab active" data-lib-source="catalog" role="tab">官方 / HDD</button>
+        <button type="button" class="lib-source-tab" data-lib-source="majdata" role="tab">Majdata.Net</button>
+        <button type="button" class="lib-source-tab" data-lib-source="local" role="tab">本地导入</button>
+      </div>
+
+      <div class="panel-box" data-panel-group="library" data-lib-pane="majdata">
+        <h3>
+          Majdata.Net 在线选谱
+          <a class="panel-sub panel-ext-link" href="https://majdata.net/" target="_blank" rel="noopener noreferrer">majdata.net ↗</a>
+        </h3>
+        <div id="majdata-status" class="hdd-status-banner" hidden></div>
+        <div class="maj-search-row">
+          <input
+            id="majdata-search"
+            class="song-search"
+            type="search"
+            placeholder="搜曲名 / 曲师 / uploader: / 或粘贴 majdata.net 链接..."
+            autocomplete="off"
+          />
+          <button id="btn-majdata-search" class="chip active maj-search-btn" type="button">搜索</button>
+        </div>
+        <div class="filter-row">
+          <select id="majdata-sort" class="filter-select" aria-label="Majdata.Net 排序">
+            <option value="timep">最新上传</option>
+            <option value="">最近活跃</option>
+            <option value="scorep">热门榜单</option>
+            <option value="playp">下载排行</option>
+            <option value="likep">好评排行</option>
+            <option value="commp">热评排行</option>
+          </select>
+          <span id="majdata-count" class="match-count">点击点播即打</span>
+        </div>
+        <div id="majdata-list" class="maj-list"></div>
+        <div class="btn-grid" style="margin-top: 7px">
+          <button class="chip" data-pct="0.25">25% 中盘</button>
+          <button class="chip" data-pct="0.55">55% 副歌</button>
+          <button class="chip" data-pct="0.82">82% 尾杀段</button>
+          <button class="chip" data-pct="0.995">直达结算</button>
+        </div>
+      </div>
+
+      <div class="panel-box" data-panel-group="library" data-lib-pane="local">
+        <h3>本地谱面导入（maidata.txt / .ma2）</h3>
+        <div id="local-drop-zone" class="local-drop-zone">
+          <div class="drop-title">拖拽谱面、音频、曲绘、动作 JSON 到此处，或分别选择</div>
+          <div class="drop-sub">支持 maidata.txt / .ma2 + 音频 + 曲绘 + 可选 choreography.json（四件套可一次拖入）</div>
+        </div>
+        <div class="local-file-grid">
+          <label class="file-pick-btn">
+            <span>谱面</span>
+            <input id="local-chart-input" type="file" accept=".txt,.ma2" hidden />
+          </label>
+          <span id="local-chart-name" class="file-pick-name">未选择</span>
+
+          <label class="file-pick-btn">
+            <span>音频</span>
+            <input id="local-audio-input" type="file" accept=".mp3,.flac,.wav,.ogg,audio/*" hidden />
+          </label>
+          <span id="local-audio-name" class="file-pick-name">可选（无音频静音试打）</span>
+
+          <label class="file-pick-btn">
+            <span>曲绘</span>
+            <input id="local-jacket-input" type="file" accept=".png,.jpg,.jpeg,.webp,image/*" hidden />
+          </label>
+          <span id="local-jacket-name" class="file-pick-name">可选（默认背景）</span>
+
+          <label class="file-pick-btn">
+            <span>动作</span>
+            <input id="local-choreo-input" type="file" accept=".json,application/json" hidden />
+          </label>
+          <div class="file-pick-name-row">
+            <span id="local-choreo-name" class="file-pick-name">可选（默认自动编舞）</span>
+            <button id="btn-clear-choreo" class="file-clear-btn" type="button" hidden title="移除指定动作文件并恢复自动编舞">移除</button>
+          </div>
+        </div>
+        <div id="local-meta-box" class="local-meta-box" hidden>
+          <div id="local-meta-title" class="local-meta-title">-</div>
+          <div id="local-meta-artist" class="local-meta-artist">-</div>
+          <div class="filter-row">
+            <select id="local-diff-select" class="filter-select" aria-label="本地谱面难度"></select>
+            <button id="btn-load-local" class="chip active" type="button">载入并试打</button>
+          </div>
+        </div>
+        <div id="local-status" class="hdd-status-banner" hidden></div>
+      </div>
+
+      <div class="panel-box" data-panel-group="library" data-lib-pane="catalog">
+        <h3 id="catalog-heading">曲库选择</h3>
+        <div id="hdd-status-banner" class="hdd-status-banner" hidden></div>
+        <input
+          id="song-search"
+          class="song-search"
+          type="search"
+          placeholder="搜索曲名 / 曲师 / ID / 定数 (如 14.9)..."
+          autocomplete="off"
+        />
+        <div class="filter-row">
+          <select id="filter-diff" class="filter-select" aria-label="难度筛选">
+            <option value="MAIN">全部主线难度</option>
+            <option value="Re:MASTER">Re:MASTER</option>
+            <option value="MASTER">MASTER</option>
+            <option value="EXPERT">EXPERT</option>
+            <option value="ADVANCED">ADVANCED</option>
+            <option value="BASIC">BASIC</option>
+            <option value="UTAGE">宴会場 (UTAGE)</option>
+            <option value="ALL">全部含宴会场</option>
+          </select>
+          <select id="filter-level" class="filter-select" aria-label="定数筛选">
+            <option value="ALL">全部定数</option>
+            <option value="15.0">Lv.15 (15.0)</option>
+            <option value="14.6">Lv.14+ (14.6~14.9)</option>
+            <option value="14.0">Lv.14 (14.0~14.5)</option>
+            <option value="13.6">Lv.13+ (13.6~13.9)</option>
+            <option value="13.0">Lv.13 (13.0~13.5)</option>
+            <option value="12.0">Lv.12 / 12+</option>
+            <option value="0">Lv.11+ 及以下</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <select id="filter-constant" class="filter-select" aria-label="具体定数筛选">
+            <option value="ALL">全部具体定数</option>
+          </select>
+          <select id="filter-version" class="filter-select" aria-label="版本筛选">
+            <option value="ALL">全部版本</option>
+          </select>
+          <span id="catalog-match-count" class="match-count">15 谱</span>
+        </div>
+        <div id="song-list" class="song-list"></div>
+        <div class="btn-grid" style="margin-top: 7px">
+          <button class="chip" data-pct="0.25">25% 中盘</button>
+          <button class="chip" data-pct="0.55">55% 副歌</button>
+          <button class="chip" data-pct="0.82">82% 尾杀段</button>
+          <button class="chip" data-pct="0.995">直达结算</button>
+        </div>
+      </div>
+
+      <div class="panel-box" data-panel-group="debug">
+        <h3>人体生物力学实时审计 (120Hz)</h3>
+        <div class="kv-row"><span class="k">实时手速</span><span id="bio-speed" class="val">-</span></div>
+        <div class="kv-row"><span class="k">峰值手速 (限7.5)</span><span id="bio-peak" class="val">-</span></div>
+        <div class="kv-row"><span class="k">肘关节屈角</span><span id="bio-elbow" class="val">-</span></div>
+        <div class="kv-row"><span class="k">防穿模最小净距</span><span id="bio-clear" class="val">-</span></div>
+        <div class="kv-row"><span class="k">物理约束状态</span><span id="bio-viol" class="val ok">0 次违规</span></div>
+        <div class="led-row" id="btn-leds"></div>
+      </div>
+
+      <div class="panel-box" data-panel-group="view">
+        <h3>机位视角（支持鼠标自由旋转缩放）</h3>
+        <div class="btn-grid">
+          <button class="chip active" data-cam="angle45">侧后 45° 全景</button>
+          <button class="chip" data-cam="overShoulder">后方越肩看谱</button>
+          <button class="chip" data-cam="sideCheck">侧面查零穿模</button>
+          <button class="chip" data-cam="frontFace">正面看奶蛙表情</button>
+          <button class="chip" data-cam="firstPerson" style="grid-column: span 2">第一人称打歌视角</button>
+        </div>
+      </div>
+
+      <div class="panel-box" data-panel-group="view">
+        <h3>进度直达（真物理快进同步）</h3>
+        <div class="btn-grid">
+          <button class="chip" data-pct="0">0% 回到开头</button>
+          <button class="chip" data-pct="0.25">25% 中盘</button>
+          <button class="chip" data-pct="0.55">55% 副歌</button>
+          <button class="chip" data-pct="0.82">82% 尾杀段</button>
+          <button class="chip" data-pct="0.995" style="grid-column: span 2">直达结算</button>
+        </div>
+      </div>
+
+      <div class="panel-box" data-panel-group="debug">
+        <h3>闭环诊断 & 顺手度 / 视觉审计</h3>
+        <div class="kv-row"><span class="k">编舞来源</span><span id="diag-choreo-mode" class="val">自动编舞</span></div>
+        <div class="kv-row"><span class="k">求解状态</span><span id="diag-status" class="val ok">-</span></div>
+        <div class="kv-row"><span class="k">闭环修复</span><span id="diag-repair" class="val">-</span></div>
+        <div class="kv-row"><span class="k">顺手度评分</span><span id="diag-playability" class="val">-</span></div>
+        <div class="kv-row"><span class="k">降速压测 (4.5m/s)</span><span id="diag-stress" class="val">-</span></div>
+        <div class="kv-row"><span class="k">视觉引导评分</span><span id="diag-visual" class="val">-</span></div>
+        <div class="kv-row"><span class="k">独立星接缝</span><span id="diag-slides" class="val">-</span></div>
+        <div class="kv-row"><span class="k">双手总路程</span><span id="diag-motion" class="val">-</span></div>
+        <div class="diag-tab-row">
+          <button type="button" class="diag-tab active" data-diag-tab="physical">物理失误 <span id="cnt-tab-physical">0</span></button>
+          <button type="button" class="diag-tab" data-diag-tab="playability">顺手度 <span id="cnt-tab-playability">0</span></button>
+          <button type="button" class="diag-tab" data-diag-tab="visual">视觉 <span id="cnt-tab-visual">0</span></button>
+        </div>
+        <div id="diag-issues-box" class="diag-issues-box"></div>
+        <div class="btn-grid" style="margin-top: 7px">
+          <button class="chip" id="btn-prev-issue">上一处问题</button>
+          <button class="chip" id="btn-next-issue">下一处问题</button>
+        </div>
+        <button class="chip" id="btn-export-diag" style="width: 100%; margin-top: 6px">导出诊断 JSON</button>
+      </div>
+
+      <div class="panel-box" data-panel-group="debug">
+        <h3>真判定现场验证（干扰实验）</h3>
+        <div class="chk-list">
+          <label><input type="checkbox" id="chk-sensors" /> 显示 33 区内屏电容热区 & 手掌投影</label>
+          <label><input type="checkbox" id="chk-no-left" /> 抬起左手不打（立即真实漏键）</label>
+          <label><input type="checkbox" id="chk-no-right" /> 抬起右手不打（立即真实漏键）</label>
+          <label><input type="checkbox" id="chk-slow-cap" /> 限制最大手速为 2.0 m/s</label>
+          <label><input type="checkbox" id="chk-step-back" /> 奶蛙后退 30cm（手够不到机台）</label>
+        </div>
+        <div class="hint-note">
+          机台硬件层只检测奶蛙 3D 手套对 8 枚实体按键与 33 块电容区的真实碰撞，勾选任意干扰项都会立刻真实掉分。
+        </div>
+      </div>
+
+      <div class="panel-box" data-panel-group="view">
+        <h3>倍速鉴赏</h3>
+        <div class="btn-grid">
+          <button class="chip" data-rate="0.5">0.5x 慢放看动作</button>
+          <button class="chip active" data-rate="1.0">1.0x 正常原速</button>
+        </div>
+        <div class="hint-note">倍速会同时改变音频和谱面时间；Note Speed 只改变音符飞入速度。</div>
+      </div>
+    </div>
+
+    <div class="bottom-bar">
+      <button id="btn-play" class="primary">开始打歌</button>
+      <button id="btn-reset" class="secondary">重开</button>
+      <div class="seek-track-wrap">
+        <input id="seek-slider" type="range" min="0" max="262" step="0.1" value="0" />
+        <div id="seek-markers" class="seek-markers"></div>
+      </div>
+      <span id="time-label" class="meta-pill">0:00 / 4:22</span>
+      <span id="bpm-label" class="meta-pill">BPM 120.0</span>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

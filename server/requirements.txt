@@ -1,0 +1,4 @@
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0,<1.0.0
+UnityPy>=1.21.0
+Pillow>=10.4.0

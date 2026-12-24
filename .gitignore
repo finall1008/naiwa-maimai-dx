@@ -1,0 +1,14 @@
+node_modules/
+dist/
+raw_assets/
+.DS_Store
+*.log
+.vite/
+.env
+cache/
+hdd/
+server/vendor/
+__pycache__/
+*.pyc
+public/api/catalog
+public/assets/cloud13/
