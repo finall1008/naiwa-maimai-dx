@@ -711,7 +711,7 @@ function compensateInnerSweepTriggerTiming(
   needed.sort((a, b) => a - b);
   const minNeeded = needed[0];
   const maxNeeded = needed[needed.length - 1];
-  let delay = Math.max(0, Math.min(0.045, minNeeded + (maxNeeded - minNeeded) * 0.35));
+  let delay = Math.max(0, Math.min(0.072, minNeeded + (maxNeeded - minNeeded) * 0.35));
 
   const lastHeadIdx = headIndices[headIndices.length - 1];
   const origLastTrigger =
@@ -1061,6 +1061,8 @@ export function buildChoreography(
   // travel a full 45-degree pitch and strike again faster than 3 m/s.
   const pitch = CABINET.BUTTON_RING_RADIUS * Math.PI / 4;
   const sweepGap = pitch / 3;
+  // Longer (>=4-key) unidirectional sweeps & touch sweeps remain sweeps down to ~120 BPM 16ths (125ms).
+  const slowSweepGap = 0.125;
   const rawTasks: PlannedTask[] = [];
   const nonSlides = chart.notes.filter((n) => n.kind !== 'slide');
   const slides = chart.notes.filter((n) => n.kind === 'slide');
@@ -1496,22 +1498,30 @@ export function buildChoreography(
       while (pe < pairBuckets.length) {
         const cand = pairBuckets[pe];
         const dt = cand.time - pairBuckets[pe - 1].time;
-        if (dt > 0.088 || dt < 0.008) break;
+        if (dt > slowSweepGap || dt < 0.008) break;
         const prev1 = track1[track1.length - 1];
         const prev2 = track2[track2.length - 1];
         // Try mapping (a->1, b->2) vs (b->1, a->2)
         const d1a = ringButtonDelta(prev1.button, cand.a.button);
         const d2b = ringButtonDelta(prev2.button, cand.b.button);
+        const crossDirect =
+          (dir1 === -dir2 || (dir1 === 0 && d1a === -d2b)) &&
+          (cand.a.button === prev2.button || cand.b.button === prev1.button);
         const okDirect =
           Math.abs(d1a) === 1 &&
           Math.abs(d2b) === 1 &&
+          !crossDirect &&
           (dir1 === 0 || dir1 === d1a) &&
           (dir2 === 0 || dir2 === d2b);
         const d1b = ringButtonDelta(prev1.button, cand.b.button);
         const d2a = ringButtonDelta(prev2.button, cand.a.button);
+        const crossSwap =
+          (dir1 === -dir2 || (dir1 === 0 && d1b === -d2a)) &&
+          (cand.b.button === prev2.button || cand.a.button === prev1.button);
         const okSwap =
           Math.abs(d1b) === 1 &&
           Math.abs(d2a) === 1 &&
+          !crossSwap &&
           (dir1 === 0 || dir1 === d1b) &&
           (dir2 === 0 || dir2 === d2a);
         if (okDirect) {
@@ -1535,11 +1545,12 @@ export function buildChoreography(
           ...track1.slice(1).map((n, idx) => n.time - track1[idx].time)
         );
         const isAntipodal = Math.abs(ringButtonDelta(track1[0].button, track2[0].button)) === 4 && dir1 === dir2;
-        const isZipper = dir1 === -dir2 && maxStepDt <= sweepGap;
-        const hasBreakInSpin = track1.some((n) => n.isBreak) || track2.some((n) => n.isBreak);
-        // Antipodal double-sweeps ("双扫") allow 16th speeds up to 88ms on >= 6-step full spins (e.g. Latent Kingdom 852c 9-step spin!)
+        const isZipper =
+          dir1 === -dir2 &&
+          (maxStepDt <= sweepGap || (track1.length >= 4 && maxStepDt <= slowSweepGap));
         const validAntipodal =
-          isAntipodal && (maxStepDt <= sweepGap || (track1.length >= 6 && !hasBreakInSpin));
+          isAntipodal &&
+          (maxStepDt <= sweepGap || (track1.length >= 4 && maxStepDt <= slowSweepGap));
         const sweepDisabled =
           track1.some((n) => breakSweepSet?.has(n.id)) ||
           track2.some((n) => breakSweepSet?.has(n.id));
@@ -1889,6 +1900,22 @@ export function buildChoreography(
       sweepMembers.add(b.id);
       sweepMembers.add(c.id);
     }
+    if (i >= 3) {
+      const p0 = singles[i - 3];
+      if (
+        Math.abs(step) === 1 &&
+        ringButtonDelta(p0.button, a.button) === step &&
+        ringButtonDelta(b.button, c.button) === step &&
+        a.time - p0.time <= slowSweepGap &&
+        b.time - a.time <= slowSweepGap &&
+        c.time - b.time <= slowSweepGap
+      ) {
+        sweepMembers.add(p0.id);
+        sweepMembers.add(a.id);
+        sweepMembers.add(b.id);
+        sweepMembers.add(c.id);
+      }
+    }
   }
 
   // A2.5. Universal Alternating Open-Palm "对拍" (Dual-Chord) Recognizer!
@@ -2083,7 +2110,7 @@ export function buildChoreography(
     let eIdx = sIdx;
     while (
       eIdx + 1 < remainingSingleTaps.length &&
-      remainingSingleTaps[eIdx + 1].time - remainingSingleTaps[eIdx].time <= sweepGap
+      remainingSingleTaps[eIdx + 1].time - remainingSingleTaps[eIdx].time <= slowSweepGap
     ) {
       eIdx++;
     }
@@ -2091,41 +2118,76 @@ export function buildChoreography(
     if (stream.length >= 2) {
       let p = 0;
       while (p < stream.length) {
-        // Check monotonic unidirectional staircase (>= 3 keys, OR >= 2 keys flowing directly into an adjacent Hold!)
-        let monoEnd = p;
-        let monoDir = 0;
-        if (!breakSweepSet?.has(stream[p].id)) {
-          while (monoEnd + 1 < stream.length) {
-            if (breakSweepSet?.has(stream[monoEnd + 1].id)) break;
-            const d = ringButtonDelta(stream[monoEnd].button, stream[monoEnd + 1].button);
-            const dtStep = stream[monoEnd + 1].time - stream[monoEnd].time;
-            if (Math.abs(d) === 1 && dtStep <= sweepGap && (monoDir === 0 || monoDir === d)) {
-              monoDir = d;
-              monoEnd++;
-            } else {
-              break;
+        // Check monotonic unidirectional staircase:
+        // - >=4 keys (including optional sweep-into-Hold tail): allow moderate/slow sweeps up to slowSweepGap (125ms)
+        // - 3 keys: keep fast threshold sweepGap (~82ms) so normal mid-tempo 3-key staircases stay alternating taps
+        const findMonoRun = (maxGap: number): { end: number; dir: number; hold: ChartNote | null } => {
+          let end = p;
+          let dir = 0;
+          if (!breakSweepSet?.has(stream[p].id)) {
+            while (end + 1 < stream.length) {
+              if (breakSweepSet?.has(stream[end + 1].id)) break;
+              const d = ringButtonDelta(stream[end].button, stream[end + 1].button);
+              const dtStep = stream[end + 1].time - stream[end].time;
+              if (Math.abs(d) === 1 && dtStep <= maxGap && (dir === 0 || dir === d)) {
+                dir = d;
+                end++;
+              } else {
+                break;
+              }
             }
           }
-        }
-        // Check if an unconsumed real Hold (dur > 0.001) immediately continues this unidirectional sweep! (e.g. PANDORA REM #431 7->8->1Hold)
-        let tailHold: ChartNote | null = null;
-        if (monoEnd > p && monoDir !== 0) {
-          const lastTap = stream[monoEnd];
-          for (const hn of nonSlides) {
-            if (
-              hn.kind === 'hold' &&
-              hn.duration > 0.001 &&
-              !consumedNoteIds.has(hn.id) &&
-              !breakSweepSet?.has(hn.id) &&
-              hn.time - lastTap.time > 0.005 &&
-              hn.time - lastTap.time <= sweepGap &&
-              ringButtonDelta(lastTap.button, hn.button) === monoDir
-            ) {
-              tailHold = hn;
-              break;
+          let hold: ChartNote | null = null;
+          if (end > p && dir !== 0) {
+            const lastTap = stream[end];
+            for (const hn of nonSlides) {
+              if (
+                hn.kind === 'hold' &&
+                hn.duration > 0.001 &&
+                !consumedNoteIds.has(hn.id) &&
+                !breakSweepSet?.has(hn.id) &&
+                hn.time - lastTap.time > 0.005 &&
+                hn.time - lastTap.time <= maxGap &&
+                ringButtonDelta(lastTap.button, hn.button) === dir
+              ) {
+                hold = hn;
+                break;
+              }
             }
           }
-        }
+          return { end, dir, hold };
+        };
+
+        const slowRun = findMonoRun(slowSweepGap);
+        const slowLen = slowRun.end - p + 1 + (slowRun.hold ? 1 : 0);
+        // Slow (>82ms) rotating star+slide patterns need flexible hand-sharing
+        // to pick up each star's slide without locking one hand in a multi-second sweep.
+        const slowSlice = stream.slice(p, slowRun.end + 1);
+        const slowMaxStep =
+          slowSlice.length >= 2
+            ? Math.max(...slowSlice.slice(1).map((n, idx) => n.time - slowSlice[idx].time))
+            : 0;
+        const slowStarCount = slowSlice.filter(
+          (n) => n.kind === 'star' && slideByStarKey.has(`${Math.round(n.time * 1000)}_${n.button}`)
+        ).length;
+        const slowT0 = slowSlice[0].time;
+        const slowT1 = slowSlice[slowSlice.length - 1].time;
+        const concurrentSlideCount =
+          slowMaxStep > sweepGap
+            ? slides.filter(
+                (sl) =>
+                  !consumedSlideIds.has(sl.id) &&
+                  (sl.slideWaitTime ?? sl.time) <= slowT1 + 0.04 &&
+                  (sl.slideEndTime ?? sl.time + sl.duration) >= slowT0 - 0.02
+              ).length
+            : 0;
+        const allowSlowSweep =
+          slowLen >= 4 &&
+          (slowMaxStep <= sweepGap || (slowStarCount < 2 && concurrentSlideCount < 2));
+        const chosen = allowSlowSweep ? slowRun : findMonoRun(sweepGap);
+        const monoEnd = chosen.end;
+        const monoDir = chosen.dir;
+        const tailHold = chosen.hold;
         const monoLen = monoEnd - p + 1 + (tailHold ? 1 : 0);
         // Require >= 3 keys (including optional sweep-into-Hold tail!)
         // A ribbon already reserves a hand. A second stroke spanning its
@@ -2461,29 +2523,102 @@ export function buildChoreography(
   }
   const sortedBucketKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
 
-  // Rapid consecutive touch sweeps (supports 1..2 spatially tight touches per bucket, with spatial continuity & dual-stream splitting!)
+  // Consecutive touch sweeps (supports fast spirals, dual-stream zig-zags, and mid/slow 16th sweeps up to 125ms).
+  // Also accepts buckets with 1 concurrent outer button/hold so sweeps starting on a chord (e.g. 6/E4) stay intact.
   const touchSweepBuckets: { key: number; notes: ChartNote[]; center: Vec2; radiusM: number; time: number }[] = [];
   for (const k of sortedBucketKeys) {
     const list = buckets.get(k)!.filter((n) => !consumedNoteIds.has(n.id));
-    if (list.length >= 1 && list.length <= 2 && list.every((n) => n.kind === 'touch')) {
-      const { center2D, radiusM } = computeClusterCircle(list);
+    const touches = list.filter((n) => n.kind === 'touch');
+    const nonTouchCount = list.length - touches.length;
+    if (touches.length >= 1 && touches.length <= 2 && nonTouchCount <= 1 && list.length <= 3) {
+      const { center2D, radiusM } = computeClusterCircle(touches);
       if (radiusM <= 0.095) {
-        touchSweepBuckets.push({ key: k, notes: list, center: center2D, radiusM, time: list[0].time });
+        touchSweepBuckets.push({ key: k, notes: touches, center: center2D, radiusM, time: touches[0].time });
       }
     }
   }
+  const splitCircularTouchSweep = (
+    st: typeof touchSweepBuckets,
+    maxStepDt: number
+  ): { chunk: typeof touchSweepBuckets; preferredSide?: HandSide }[] => {
+    if (st.length < 8) return [{ chunk: st }];
+    const t0 = st[0].time;
+    const t1 = st[st.length - 1].time;
+    if (findConcurrentLongHoldSide(t0 + 0.03, t1 - 0.03)) return [{ chunk: st }];
+
+    // Measure cumulative angular travel around screen center to detect >= half-circle circular sweeps
+    let cumAng = 0;
+    let radialCount = 0;
+    for (let k = 1; k < st.length; k++) {
+      const a = st[k - 1].center;
+      const b = st[k].center;
+      if (Math.hypot(a.x, a.y) < 0.16 || Math.hypot(b.x, b.y) < 0.16) continue;
+      let da = Math.atan2(b.x, b.y) - Math.atan2(a.x, a.y);
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      cumAng += da;
+      radialCount++;
+    }
+    if (radialCount < 6 || Math.abs(cumAng) < 3.4) {
+      return [{ chunk: st }];
+    }
+    // For ultra-dense spirals (< 35ms) keep existing single-hand multi-loop handling intact
+    if (maxStepDt < 0.035) return [{ chunk: st }];
+
+    // Partition into left/right hemisphere relays so a 1.5-turn ring sweep hands off cleanly without arm crossover
+    const sides: HandSide[] = [];
+    for (let k = 0; k < st.length; k++) {
+      const x = st[k].center.x;
+      if (x < -0.02) {
+        sides.push('left');
+      } else if (x > 0.02) {
+        sides.push('right');
+      } else if (sides.length > 0) {
+        sides.push(sides[sides.length - 1]);
+      } else {
+        const nextX = st.slice(k + 1).find((it) => Math.abs(it.center.x) > 0.02)?.center.x ?? 0;
+        sides.push(nextX < 0 ? 'left' : 'right');
+      }
+    }
+
+    const rawChunks: { chunk: typeof touchSweepBuckets; preferredSide: HandSide }[] = [];
+    let c0 = 0;
+    while (c0 < st.length) {
+      let c1 = c0;
+      while (c1 + 1 < st.length && sides[c1 + 1] === sides[c0]) c1++;
+      rawChunks.push({ chunk: st.slice(c0, c1 + 1), preferredSide: sides[c0] });
+      c0 = c1 + 1;
+    }
+
+    // Absorb tiny 1-2 note edge stubs into the adjacent chunk so every relay stays a smooth sweep
+    const merged: { chunk: typeof touchSweepBuckets; preferredSide: HandSide }[] = [];
+    for (const seg of rawChunks) {
+      if (merged.length > 0 && seg.chunk.length <= 2) {
+        merged[merged.length - 1].chunk = [...merged[merged.length - 1].chunk, ...seg.chunk];
+      } else if (merged.length === 1 && merged[0].chunk.length <= 2) {
+        merged[0] = { chunk: [...merged[0].chunk, ...seg.chunk], preferredSide: seg.preferredSide };
+      } else {
+        merged.push(seg);
+      }
+    }
+    return merged.length >= 2 ? merged : [{ chunk: st }];
+  };
+
   let runStart = 0;
   while (runStart < touchSweepBuckets.length) {
     let runEnd = runStart;
     while (
       runEnd + 1 < touchSweepBuckets.length &&
-      touchSweepBuckets[runEnd + 1].time - touchSweepBuckets[runEnd].time <= 0.042
+      touchSweepBuckets[runEnd + 1].time - touchSweepBuckets[runEnd].time <= slowSweepGap
     ) {
       runEnd++;
     }
     if (runEnd - runStart + 1 >= 4) {
       const slice = touchSweepBuckets.slice(runStart, runEnd + 1);
-      // Check spatial continuity: if steps zig-zag (>0.19m jumps), split into 2 parallel spatially-continuous streams!
+      const maxSliceDt = Math.max(...slice.slice(1).map((x, idx) => x.time - slice[idx].time));
+      // Check spatial continuity:
+      // 1) Fast zig-zag streams (<=48ms) with >0.19m jumps -> try splitting into 2 parallel spatially-continuous streams
+      // 2) Otherwise -> split at spatial jumps (>0.19m) into independent contiguous sweep sub-runs!
       let hasBigJump = false;
       for (let k = 1; k < slice.length; k++) {
         if (normToMetersDist(slice[k - 1].center, slice[k].center) > 0.19) {
@@ -2491,8 +2626,9 @@ export function buildChoreography(
           break;
         }
       }
-      const streams: typeof slice[] = [];
-      if (hasBigJump && slice.length >= 6) {
+      const streams: { st: typeof slice; forcedDual: boolean; dualIndex?: 0 | 1 }[] = [];
+      let usedFastDual = false;
+      if (hasBigJump && slice.length >= 6 && maxSliceDt <= 0.048) {
         const stA: typeof slice = [slice[0]];
         const stB: typeof slice = [];
         for (let k = 1; k < slice.length; k++) {
@@ -2515,99 +2651,157 @@ export function buildChoreography(
           return true;
         };
         if (okCont(stA) && okCont(stB)) {
-          streams.push(stA, stB);
+          streams.push(
+            { st: stA, forcedDual: true, dualIndex: 0 },
+            { st: stB, forcedDual: true, dualIndex: 1 }
+          );
+          usedFastDual = true;
         }
-      } else if (!hasBigJump) {
-        streams.push(slice);
+      }
+      if (!usedFastDual) {
+        if (!hasBigJump) {
+          streams.push({ st: slice, forcedDual: false });
+        } else {
+          let segStart = 0;
+          for (let k = 1; k <= slice.length; k++) {
+            const isBreak =
+              k === slice.length ||
+              normToMetersDist(slice[k - 1].center, slice[k].center) > 0.19;
+            if (isBreak) {
+              if (k - segStart >= 4) {
+                streams.push({ st: slice.slice(segStart, k), forcedDual: false });
+              }
+              segStart = k;
+            }
+          }
+        }
       }
 
-      for (const st of streams) {
-        const allNotes = st.flatMap((x) => x.notes);
-        if (allNotes.some((rn) => breakSweepSet?.has(rn.id))) continue;
-        for (const rn of allNotes) consumedNoteIds.add(rn.id);
-        const pts = st.map((x) => x.center);
-        const rawTimes = st.map((x) => x.time);
-        const maxRad = Math.max(...st.map((x) => x.radiusM));
-        const rawT0 = rawTimes[0];
-        const rawT1 = rawTimes[rawTimes.length - 1];
-        // Crisp fingertip spreadRadius prevents first spiral loop from early-grazing second loop 200ms later!
-        const spread = maxRad > 0.005 ? Math.max(0.026, Math.min(0.042, maxRad + 0.005)) : 0.044;
+      const dualAvgX0 =
+        usedFastDual && streams.length === 2
+          ? streams[0].st.reduce((a, b) => a + b.center.x, 0) / streams[0].st.length
+          : 0;
+      const dualAvgX1 =
+        usedFastDual && streams.length === 2
+          ? streams[1].st.reduce((a, b) => a + b.center.x, 0) / streams[1].st.length
+          : 0;
 
-        // Universal Multi-Loop Touch Sweep Late-Start Guard:
-        // When a dense multi-loop Touch spiral (e.g. BLACKBOX 150.2s) physically crosses sensors of a later loop
-        // 150..265ms ahead (Touch GREAT/GOOD early-judge zone), delay the sweep start within Loop 1's ±150ms CP window
-        // so both overlapping loops land cleanly inside ±150ms CRITICAL PERFECT!
-        let maxNeedShift = 0;
-        const nearFutureTouches = nonSlides.filter(
-          (fn) => (fn.kind === 'touch' || fn.kind === 'touchHold') && fn.sensorId && fn.time >= rawT0 + 0.145 && fn.time <= rawT1 + 0.285
-        );
-        if (nearFutureTouches.length > 0) {
-          for (let k = 0; k < pts.length; k++) {
-            const samplePts: { pt: Vec2; t: number }[] = [{ pt: pts[k], t: rawTimes[k] }];
-            if (k + 1 < pts.length) {
-              samplePts.push({
-                pt: { x: (pts[k].x + pts[k + 1].x) * 0.5, y: (pts[k].y + pts[k + 1].y) * 0.5 },
-                t: (rawTimes[k] + rawTimes[k + 1]) * 0.5,
-              });
-            }
-            for (const sp of samplePts) {
-              const touched = detectTouchedSensors(sp.pt, spread + 0.008);
-              if (touched.length === 0) continue;
-              for (const fn of nearFutureTouches) {
-                const dtEarly = fn.time - sp.t;
-                if (dtEarly > 0.148 && dtEarly < 0.265 && touched.includes(fn.sensorId!)) {
-                  const need = dtEarly - 0.128;
-                  if (need > maxNeedShift) maxNeedShift = need;
+      for (const entry of streams) {
+        const baseSt = entry.st;
+        const baseNotes = baseSt.flatMap((x) => x.notes);
+        if (baseNotes.some((rn) => breakSweepSet?.has(rn.id))) continue;
+        // Skip stationary repeated jacks on the same sensor (only real moving paths count as touch sweeps)
+        const baseMaxDt =
+          baseSt.length >= 2
+            ? Math.max(...baseSt.slice(1).map((x, idx) => x.time - baseSt[idx].time))
+            : 0;
+        if (baseMaxDt > 0.048) {
+          const distinctSensors = new Set(baseNotes.map((rn) => rn.sensorId));
+          let moveSteps = 0;
+          for (let k = 1; k < baseSt.length; k++) {
+            if (normToMetersDist(baseSt[k - 1].center, baseSt[k].center) >= 0.015) moveSteps++;
+          }
+          if (distinctSensors.size < 3 || moveSteps < baseSt.length - 1 - Math.floor(baseSt.length / 4)) {
+            continue;
+          }
+        }
+
+        const emittedChunks = entry.forcedDual
+          ? [{ chunk: baseSt, preferredSide: undefined as HandSide | undefined }]
+          : splitCircularTouchSweep(baseSt, baseMaxDt);
+
+        for (const { chunk: st, preferredSide } of emittedChunks) {
+          const allNotes = st.flatMap((x) => x.notes);
+          for (const rn of allNotes) consumedNoteIds.add(rn.id);
+          const pts = st.map((x) => x.center);
+          const rawTimes = st.map((x) => x.time);
+          const maxRad = Math.max(...st.map((x) => x.radiusM));
+          const rawT0 = rawTimes[0];
+          const rawT1 = rawTimes[rawTimes.length - 1];
+          // Crisp fingertip spreadRadius prevents first spiral loop from early-grazing second loop 200ms later!
+          const spread = maxRad > 0.005 ? Math.max(0.026, Math.min(0.042, maxRad + 0.005)) : 0.044;
+
+          // Universal Multi-Loop Touch Sweep Late-Start Guard:
+          // When a dense multi-loop Touch spiral (e.g. BLACKBOX 150.2s) physically crosses sensors of a later loop
+          // 150..265ms ahead (Touch GREAT/GOOD early-judge zone), delay the sweep start within Loop 1's ±150ms CP window
+          // so both overlapping loops land cleanly inside ±150ms CRITICAL PERFECT!
+          let maxNeedShift = 0;
+          const nearFutureTouches = nonSlides.filter(
+            (fn) => (fn.kind === 'touch' || fn.kind === 'touchHold') && fn.sensorId && fn.time >= rawT0 + 0.145 && fn.time <= rawT1 + 0.285
+          );
+          if (nearFutureTouches.length > 0) {
+            for (let k = 0; k < pts.length; k++) {
+              const samplePts: { pt: Vec2; t: number }[] = [{ pt: pts[k], t: rawTimes[k] }];
+              if (k + 1 < pts.length) {
+                samplePts.push({
+                  pt: { x: (pts[k].x + pts[k + 1].x) * 0.5, y: (pts[k].y + pts[k + 1].y) * 0.5 },
+                  t: (rawTimes[k] + rawTimes[k + 1]) * 0.5,
+                });
+              }
+              for (const sp of samplePts) {
+                const touched = detectTouchedSensors(sp.pt, spread + 0.008);
+                if (touched.length === 0) continue;
+                for (const fn of nearFutureTouches) {
+                  const dtEarly = fn.time - sp.t;
+                  if (dtEarly > 0.148 && dtEarly < 0.265 && touched.includes(fn.sensorId!)) {
+                    const need = dtEarly - 0.128;
+                    if (need > maxNeedShift) maxNeedShift = need;
+                  }
                 }
               }
             }
           }
-        }
-        let shiftSec = maxNeedShift > 0.008 ? Math.min(0.118, maxNeedShift) : 0;
-        if (shiftSec > 0) {
-          // Don't collide into a strict-timing outer ring note immediately following the sweep
-          const nextRingAfter = nonSlides.find(
-            (n) => (n.kind === 'tap' || n.kind === 'star' || n.kind === 'hold') && n.time > rawT1 + 0.01
-          );
-          if (nextRingAfter) {
-            shiftSec = Math.max(0, Math.min(shiftSec, nextRingAfter.time - 0.035 - rawT1));
+          let shiftSec = maxNeedShift > 0.008 ? Math.min(0.118, maxNeedShift) : 0;
+          if (shiftSec > 0) {
+            // Don't collide into a strict-timing outer ring note immediately following the sweep
+            const nextRingAfter = nonSlides.find(
+              (n) => (n.kind === 'tap' || n.kind === 'star' || n.kind === 'hold') && n.time > rawT1 + 0.01
+            );
+            if (nextRingAfter) {
+              shiftSec = Math.max(0, Math.min(shiftSec, nextRingAfter.time - 0.035 - rawT1));
+            }
           }
-        }
-        const times = shiftSec > 0 ? rawTimes.map((t) => t + shiftSec) : rawTimes;
-        const t0 = times[0];
-        const t1 = times[times.length - 1];
+          const times = shiftSec > 0 ? rawTimes.map((t) => t + shiftSec) : rawTimes;
+          const t0 = times[0];
+          const t1 = times[times.length - 1];
 
-        let forcedSide: HandSide | undefined = undefined;
-        if (streams.length === 2) {
-          const avgX0 = streams[0].reduce((a, b) => a + b.center.x, 0) / streams[0].length;
-          const avgX1 = streams[1].reduce((a, b) => a + b.center.x, 0) / streams[1].length;
-          const isFirst = st === streams[0];
-          forcedSide = isFirst ? (avgX0 <= avgX1 ? 'left' : 'right') : avgX0 <= avgX1 ? 'right' : 'left';
+          let forcedSide: HandSide | undefined = undefined;
+          if (entry.forcedDual) {
+            forcedSide =
+              entry.dualIndex === 0
+                ? dualAvgX0 <= dualAvgX1
+                  ? 'left'
+                  : 'right'
+                : dualAvgX0 <= dualAvgX1
+                  ? 'right'
+                  : 'left';
+          }
+          rawTasks.push({
+            id: `touch_sweep_${allNotes[0].id}`,
+            kind: 'sweep_arc',
+            technique: 'touch_sweep',
+            handShape: spread <= 0.036 ? 'fingertip' : 'palm',
+            noteIds: allNotes.map((rn) => rn.id),
+            startTime: t0,
+            endTime: t1 + 0.010,
+            nominalTime: t0,
+            minStartTime: t0 - 0.02,
+            maxStartTime: t0 + 0.02,
+            minDuration: Math.max(0.05, t1 - t0),
+            button: allNotes[0].button,
+            start2D: pts[0],
+            mid2D: pts[Math.floor(pts.length / 2)],
+            end2D: pts[pts.length - 1],
+            startSkinZ: profile.touchSkinZ,
+            endSkinZ: profile.touchSkinZ,
+            spreadRadius: spread,
+            path2D: pts,
+            pathTimes: times,
+            forcedHand: forcedSide,
+            preferredHand: preferredSide,
+            priority: 7,
+          });
         }
-        rawTasks.push({
-          id: `touch_sweep_${allNotes[0].id}`,
-          kind: 'sweep_arc',
-          technique: 'touch_sweep',
-          handShape: spread <= 0.036 ? 'fingertip' : 'palm',
-          noteIds: allNotes.map((rn) => rn.id),
-          startTime: t0,
-          endTime: t1 + 0.010,
-          nominalTime: t0,
-          minStartTime: t0 - 0.02,
-          maxStartTime: t0 + 0.02,
-          minDuration: Math.max(0.05, t1 - t0),
-          button: allNotes[0].button,
-          start2D: pts[0],
-          mid2D: pts[Math.floor(pts.length / 2)],
-          end2D: pts[pts.length - 1],
-          startSkinZ: profile.touchSkinZ,
-          endSkinZ: profile.touchSkinZ,
-          spreadRadius: spread,
-          path2D: pts,
-          pathTimes: times,
-          forcedHand: forcedSide,
-          priority: 7,
-        });
       }
     }
     runStart = runEnd + 1;
@@ -4331,26 +4525,64 @@ export function buildChoreography(
       // A chord can launch the sweep. Its adjacent key is reached by
       // continuing the press, without lifting and striking a second time.
       const lead = task.technique === 'ring_sweep' && prev?.kind === 'button_tap' && beats.length > 1 &&
-        task.startTime - prev.startTime <= sweepGap &&
+        task.startTime - prev.startTime <= slowSweepGap &&
         task.startTime - prev.startTime >= pitch / speed &&
         Math.abs(ringButtonDelta(prev.button, task.button)) === 1 &&
         ringButtonDelta(prev.button, task.button) === ringButtonDelta(task.button, chart.notes[task.noteIds[1] - 1].button);
       if (prev && prev.endTime + enter > task.startTime && !lead) continue;
       // The leading edge triggers before the centre of the palm. Keep
       // enough time for the following stroke and preserve hold releases.
-      const adjusted = times.map((time, k) => {
-        if (!k || k >= beats.length) return time;
-        return time + Math.min(0.020, (beats[k] - beats[k - 1]) * 0.34, latest - task.endTime);
-      });
+      // For slower sweeps (>65ms/step), apply geometry-accurate cap lead compensation
+      // and leave from the contact edge once the final key triggers so slow sweeps stay CP
+      // without extending endTime into the next task.
+      const maxBeatStep = beats.length >= 2
+        ? Math.max(...beats.slice(1).map((t, k) => t - beats[k]))
+        : 0;
+      const isSlowOuterSweep = maxBeatStep > 0.065 && !lead;
+      const hasHoldTail = times.length > beats.length;
+      let adjusted: number[];
+      if (isSlowOuterSweep) {
+        const halfBtnAng = (18.5 * Math.PI) / 180;
+        const gloveArcAng = Math.min(0.052, task.spreadRadius * 0.68) / CABINET.BUTTON_RING_RADIUS;
+        const triggerFrac = Math.min(0.56, (halfBtnAng + gloveArcAng) / (Math.PI / 4));
+        const leadAt = (k: number): number => {
+          const stepDt = k > 0 ? beats[k] - beats[k - 1] : beats[1] - beats[0];
+          const note = chart.notes[task.noteIds[k] - 1];
+          const breakTrim = note?.isBreak ? 0.008 : 0;
+          return Math.max(0, Math.min(0.065, stepDt * triggerFrac - breakTrim));
+        };
+        adjusted = times.map((time, k) => {
+          if (k >= beats.length) return time;
+          return time + leadAt(k);
+        });
+        for (let k = 1; k < adjusted.length; k++) {
+          if (adjusted[k] < adjusted[k - 1] + 0.008) {
+            adjusted[k] = adjusted[k - 1] + 0.008;
+          }
+        }
+      } else {
+        adjusted = times.map((time, k) => {
+          if (!k || k >= beats.length) return time;
+          return time + Math.min(0.020, (beats[k] - beats[k - 1]) * 0.34, latest - task.endTime);
+        });
+      }
       task.technique = task.technique === 'dual_sweep' ? 'dual_button_sweep' : 'button_sweep';
       const ratio = scale / Math.hypot(task.start2D.x, task.start2D.y);
       task.path2D = pts;
       task.pathTimes = adjusted;
       task.start2D = pts[0];
       task.mid2D = pts[Math.floor(pts.length / 2)];
-      task.end2D = pts[last];
+      if (isSlowOuterSweep && !hasHoldTail) {
+        const finalTriggerT = beats[beats.length - 1] + 0.006;
+        task.endTime = Math.min(latest, Math.max(task.startTime + 0.02, finalTriggerT));
+        const endPt = samplePathWithTimes(pts, adjusted, task.endTime);
+        const endR = Math.hypot(endPt.x, endPt.y) || 1;
+        task.end2D = { x: (endPt.x * scale) / endR, y: (endPt.y * scale) / endR };
+      } else {
+        task.end2D = pts[last];
+        task.endTime += adjusted[last] - times[last];
+      }
       task.startSkinZ = task.endSkinZ = -profile.pressDepth;
-      task.endTime += adjusted[last] - times[last];
       if (lead) {
         task.startTime = Math.max(task.startTime, prev.endTime + pitch / speed);
         task.pathTimes[0] = task.startTime;
@@ -4857,7 +5089,7 @@ export function evaluateHandTarget(
   // A split run can be assigned back to the same hand. Follow the cap
   // arc straight through the join rather than lifting between its parts.
   if ((prev.technique === 'button_sweep' || next.isSweepLink) && next.technique === 'button_sweep' &&
-      gap <= 0.08 && next.path2D && next.path2D.length > 1) {
+      gap <= 0.13 && next.path2D && next.path2D.length > 1) {
     const angle = (p: Vec2) => Math.atan2(p.x, p.y);
     const start = angle(prev.end2D);
     const turn = (a: Vec2, b: Vec2) => Math.sin(angle(b) - angle(a));

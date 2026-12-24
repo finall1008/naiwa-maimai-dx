@@ -124,3 +124,27 @@ for (let i = 180; i < 900; i++) {
   assert.ok(evaluateHandTarget(arcs[1], i/120, profile).pos.x > 0);
 }
 console.log('连续扫键触发、同端点分支与镜像交接测试通过');
+
+// Moderate/slow 16th sweeps (down to ~125ms/step) stay sweeps for >=4-key runs,
+// while slow 3-key staircases remain normal alternating taps.
+for (const bpm of [125, 176]) {
+  const outer = parseSimaiChart(`&title=slow_outer_${bpm}\n&inote_5=(${bpm}){16},,,,1,2,3,4,5,6,7,8,,,,,,,,E`, 5);
+  const outerRes = buildVerifiedChoreography(outer, profile, { includeAudits: false });
+  assert.equal(outerRes.diagnostics.isSolved, true, `outer ${bpm}`);
+  assert.ok((outerRes.diagnostics.techniqueCounts['button_sweep'] ?? 0) >= 1, `outer ${bpm} sweep`);
+
+  const touch = parseSimaiChart(`&title=slow_touch_${bpm}\n&inote_5=(${bpm}){16},,,,A1,A2,A3,A4,A5,A6,A7,A8,,,,,,,,E`, 5);
+  const touchRes = buildVerifiedChoreography(touch, profile, { includeAudits: false });
+  assert.equal(touchRes.diagnostics.isSolved, true, `touch ${bpm}`);
+  assert.ok((touchRes.diagnostics.techniqueCounts['touch_sweep'] ?? 0) >= 1, `touch ${bpm} sweep`);
+
+  const dual = parseSimaiChart(`&title=slow_dual_${bpm}\n&inote_5=(${bpm}){16},,,,1/5,2/6,3/7,4/8,5/1,6/2,,,,,,,,E`, 5);
+  const dualRes = buildVerifiedChoreography(dual, profile, { includeAudits: false });
+  assert.equal(dualRes.diagnostics.isSolved, true, `dual ${bpm}`);
+  assert.ok((dualRes.diagnostics.techniqueCounts['dual_button_sweep'] ?? 0) >= 1, `dual ${bpm} sweep`);
+}
+const slow3 = parseSimaiChart('&title=slow3\n&inote_5=(150){16},,,,1,2,3,,,,6,7,8,,,,,,,,E', 5);
+const slow3Res = buildVerifiedChoreography(slow3, profile, { includeAudits: false });
+assert.equal(slow3Res.diagnostics.isSolved, true, 'slow3');
+assert.equal(slow3Res.diagnostics.techniqueCounts['button_sweep'] ?? 0, 0, 'slow3 stays tap');
+console.log('中慢速外键/内屏/双扫识别与 3 键防误扫测试通过');
